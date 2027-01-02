@@ -1,24 +1,25 @@
+from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
-from uuid import uuid4
+from fastapi import FastAPI, Depends, HTTPException
+from sqlalchemy.orm import Session
 
-from app.workflows.schemas import WorkflowCreate
+from app.database.database import get_db
+from app.workflows.models import Workflow
+from app.workflows.schemas import WorkflowCreate, WorkflowResponse
+
 
 app = FastAPI(
     title="RELAY API",
     description="Distributed Workflow and AI Agent Orchestration Platform",
-    version="0.2.0"
+    version="0.3.0"
 )
-
-# Temporary in-memory storage
-workflows = {}
 
 
 @app.get("/")
 def home():
     return {
         "project": "RELAY",
-        "message": "Welcome to Relay!",
+        "message": "Distributed Workflow and AI Agent Orchestration Platform",
         "status": "running"
     }
 
@@ -28,54 +29,71 @@ def health():
     return {"status": "healthy"}
 
 
-# Create a workflow
-@app.post("/workflows", status_code=201)
-def create_workflow(workflow: WorkflowCreate):
+# CREATE WORKFLOW
+@app.post(
+    "/workflows",
+    response_model=WorkflowResponse,
+    status_code=201
+)
+def create_workflow(
+    workflow: WorkflowCreate,
+    db: Session = Depends(get_db)
+):
+    new_workflow = Workflow(
+        name=workflow.name,
+        description=workflow.description
+    )
 
-    workflow_id = str(uuid4())
-
-    new_workflow = {
-        "id": workflow_id,
-        "name": workflow.name,
-        "description": workflow.description,
-        "status": "created"
-    }
-
-    workflows[workflow_id] = new_workflow
+    db.add(new_workflow)
+    db.commit()
+    db.refresh(new_workflow)
 
     return new_workflow
 
 
-# Get all workflows
-@app.get("/workflows")
-def get_workflows():
+# GET ALL WORKFLOWS
+@app.get("/workflows", response_model=list[WorkflowResponse])
+def get_workflows(db: Session = Depends(get_db)):
+    workflows = db.query(Workflow).all()
 
-    return list(workflows.values())
+    return workflows
 
 
-# Get one workflow
-@app.get("/workflows/{workflow_id}")
-def get_workflow(workflow_id: str):
+# GET ONE WORKFLOW
+@app.get("/workflows/{workflow_id}", response_model=WorkflowResponse)
+def get_workflow(workflow_id: UUID, db: Session = Depends(get_db)):
 
-    if workflow_id not in workflows:
+    workflow = db.query(Workflow).filter(
+        Workflow.id == workflow_id
+    ).first()
+
+    if workflow is None:
         raise HTTPException(
             status_code=404,
             detail="Workflow not found"
         )
 
-    return workflows[workflow_id]
+    return workflow
 
 
-# Delete a workflow
+# DELETE WORKFLOW
 @app.delete("/workflows/{workflow_id}")
-def delete_workflow(workflow_id: str):
+def delete_workflow(workflow_id: UUID, db: Session = Depends(get_db)):
 
-    if workflow_id not in workflows:
+    workflow = db.query(Workflow).filter(
+        Workflow.id == workflow_id
+    ).first()
+
+    if workflow is None:
         raise HTTPException(
             status_code=404,
             detail="Workflow not found"
         )
 
-    del workflows[workflow_id]
+    db.delete(workflow)
+    db.commit()
 
-    return {"message": "Workflow deleted successfully"}
+    return {
+        "message": "Workflow deleted successfully",
+        "id": str(workflow_id)
+    }
